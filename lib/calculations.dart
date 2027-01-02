@@ -1,78 +1,216 @@
 import 'dart:math' as math;
 
+class _Rational {
+  const _Rational(this.numerator, this.denominator);
+
+  final BigInt numerator;
+  final BigInt denominator;
+
+  static final _zero = BigInt.zero;
+  static final _one = BigInt.one;
+  static _Rational zero() => _Rational(_zero, _one);
+
+  factory _Rational.fromDecimal(String value) {
+    final normalized = value.trim();
+    if (normalized.isEmpty) throw const FormatException('Expected a number');
+    final sign = normalized.startsWith('-');
+    final unsigned = normalized.replaceFirst(RegExp(r'^[-+]'), '');
+    final parts = unsigned.split('.');
+    if (parts.length > 2 ||
+        parts.first.isEmpty ||
+        (parts.length == 2 && parts.last.isEmpty)) {
+      throw const FormatException('Invalid number');
+    }
+    final digits = parts.join();
+    final scale = parts.length == 2 ? parts.last.length : 0;
+    var numerator = BigInt.tryParse(digits);
+    if (numerator == null) throw const FormatException('Invalid number');
+    if (sign) numerator = -numerator;
+    var denominator = _one;
+    for (var i = 0; i < scale; i++) {
+      denominator *= BigInt.from(10);
+    }
+    return _Rational(numerator, denominator)._reduced();
+  }
+
+  bool get isZero => numerator == _zero;
+
+  _Rational _reduced() {
+    if (denominator == _zero) throw const FormatException('Division by zero');
+    var divisor = numerator.abs().gcd(denominator.abs());
+    if (divisor == _zero) divisor = _one;
+    var n = numerator ~/ divisor;
+    var d = denominator ~/ divisor;
+    if (d.isNegative) {
+      n = -n;
+      d = -d;
+    }
+    return _Rational(n, d);
+  }
+
+  _Rational operator +(_Rational other) => _Rational(
+    numerator * other.denominator + other.numerator * denominator,
+    denominator * other.denominator,
+  )._reduced();
+
+  _Rational operator -(_Rational other) => _Rational(
+    numerator * other.denominator - other.numerator * denominator,
+    denominator * other.denominator,
+  )._reduced();
+
+  _Rational operator *(_Rational other) => _Rational(
+    numerator * other.numerator,
+    denominator * other.denominator,
+  )._reduced();
+
+  _Rational operator /(_Rational other) {
+    if (other.isZero) throw const FormatException('Division by zero');
+    return _Rational(
+      numerator * other.denominator,
+      denominator * other.numerator,
+    )._reduced();
+  }
+
+  _Rational operator -() => _Rational(-numerator, denominator);
+
+  String format() {
+    if (denominator == _one) return numerator.toString();
+
+    final decimal = _formatDecimal();
+    if (decimal != null) return decimal;
+
+    var a = numerator.abs();
+    var q = BigInt.zero;
+    var r = a;
+    final digits = <int>[];
+    for (var i = 0; i < 15; i++) {
+      r *= BigInt.from(10);
+      q = r ~/ denominator;
+      r %= denominator;
+      digits.add(q.toInt());
+      if (r == BigInt.zero) break;
+    }
+    while (digits.length > 1 && digits.last == 0) {
+      digits.removeLast();
+    }
+    var whole = (numerator.abs() ~/ denominator).toString();
+    var fraction = digits.join();
+    if (numerator.isNegative) whole = '-$whole';
+    return '$whole.$fraction';
+  }
+
+  String? _formatDecimal() {
+    var d = denominator;
+    var twos = 0;
+    var fives = 0;
+    while (d % BigInt.from(2) == BigInt.zero) {
+      d ~/= BigInt.from(2);
+      twos++;
+    }
+    while (d % BigInt.from(5) == BigInt.zero) {
+      d ~/= BigInt.from(5);
+      fives++;
+    }
+    if (d != _one) return null;
+    var scale = twos > fives ? twos : fives;
+    final denominatorScale = BigInt.from(10).pow(scale);
+    final negative = numerator.isNegative;
+    var scaled = numerator.abs() * (denominatorScale ~/ denominator);
+    var text = scaled.toString().padLeft(scale + 1, '0');
+    var whole = text.length <= scale
+        ? '0'
+        : text.substring(0, text.length - scale);
+    var fraction = text.substring(text.length - scale);
+    while (fraction.endsWith('0')) {
+      fraction = fraction.substring(0, fraction.length - 1);
+    }
+    if (fraction.isEmpty) return '${negative ? '-' : ''}$whole';
+    return '${negative ? '-' : ''}$whole.$fraction';
+  }
+
+  double toDouble() => double.parse(format());
+}
+
 class CalculatorExpression {
   CalculatorExpression._(this.source);
 
   final String source;
   var _index = 0;
 
-  static double evaluate(String expression) {
+  static double evaluate(String expression) =>
+      _evaluateExact(expression).toDouble();
+
+  static _Rational _evaluateExact(String expression) {
     final parser = CalculatorExpression._(expression.replaceAll(' ', ''));
     final value = parser._additive();
-    if (parser._index != parser.source.length || !value.isFinite) {
+    if (parser._index != parser.source.length) {
       throw const FormatException('Invalid expression');
     }
     return value;
   }
 
-  double _additive() {
+  static String evaluateString(String expression) =>
+      _evaluateExact(expression).format();
+
+  _Rational _additive() {
     var value = _multiplicative();
     while (_take('+') || _take('-')) {
       final operator = source[_index - 1];
-      final right = _multiplicative();
+      final right = _multiplicative(value, operator);
       value = operator == '+' ? value + right : value - right;
     }
     return value;
   }
 
-  double _multiplicative() {
-    var value = _unary();
-    while (_take('*') || _take('/') || _take('%')) {
+  _Rational _multiplicative([_Rational? leftOperand, String? leadingOperator]) {
+    var value = _unary(leftOperand ?? _Rational.zero(), leadingOperator);
+    while (_take('*') || _take('/')) {
       final operator = source[_index - 1];
-      final right = _unary();
+      final right = _unary(value, operator);
       if (operator == '*') {
-        value *= right;
-      } else if (operator == '/') {
-        if (right == 0) throw const FormatException('Division by zero');
-        value /= right;
+        value = value * right;
       } else {
-        if (right == 0) throw const FormatException('Division by zero');
-        value %= right;
+        value = value / right;
       }
     }
     return value;
   }
 
-  double _unary() {
-    if (_take('+')) return _unary();
-    if (_take('-')) return -_unary();
-    return _primary();
+  _Rational _unary(_Rational left, [String? operator]) {
+    if (_take('+')) return _unary(left, operator);
+    if (_take('-')) return -_unary(left, operator);
+    return _primary(left, operator);
   }
 
-  double _primary() {
+  _Rational _primary(_Rational left, [String? operator]) {
+    _Rational value;
     if (_take('(')) {
-      final value = _additive();
+      value = _additive();
       if (!_take(')')) {
         throw const FormatException('Missing closing parenthesis');
       }
-      return _percent(value);
+    } else {
+      final start = _index;
+      var hasDigit = false;
+      while (_index < source.length &&
+          ((source.codeUnitAt(_index) >= 48 &&
+                  source.codeUnitAt(_index) <= 57) ||
+              source[_index] == '.')) {
+        if (source[_index] != '.') hasDigit = true;
+        _index++;
+      }
+      if (!hasDigit) throw const FormatException('Expected a number');
+      value = _Rational.fromDecimal(source.substring(start, _index));
     }
-
-    final start = _index;
-    var hasDigit = false;
-    while (_index < source.length &&
-        (source.codeUnitAt(_index) >= 48 && source.codeUnitAt(_index) <= 57 ||
-            source[_index] == '.')) {
-      if (source[_index] != '.') hasDigit = true;
-      _index++;
+    if (_take('%')) {
+      if (operator == '+' || operator == '-') {
+        value = left * value / _Rational.fromDecimal('100');
+      } else {
+        value = value / _Rational.fromDecimal('100');
+      }
     }
-    if (!hasDigit) throw const FormatException('Expected a number');
-    final value = double.tryParse(source.substring(start, _index));
-    if (value == null) throw const FormatException('Invalid number');
-    return _percent(value);
+    return value;
   }
-
-  double _percent(double value) => _take('%') ? value / 100 : value;
 
   bool _take(String character) {
     if (_index < source.length && source[_index] == character) {

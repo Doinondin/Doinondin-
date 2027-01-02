@@ -7,11 +7,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:pdf/pdf.dart' hide PdfDocument;
+import 'package:pdf/pdf.dart' hide PdfDocument, PdfPage;
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
+
+import '../pdf_page_selection.dart';
 
 String tr(bool bengali, String english, String bangla) =>
     bengali ? bangla : english;
@@ -78,6 +80,8 @@ class _DocumentScannerScreenState extends State<DocumentScannerScreen> {
   double _top = 0.0;
   double _right = 0.0;
   double _bottom = 0.0;
+  double _brightness = 1.0;
+  double _contrast = 1.0;
   bool _processing = false;
   List<int>? _lastPdfBytes;
 
@@ -302,6 +306,7 @@ class _DocumentScannerScreenState extends State<DocumentScannerScreen> {
 
   img.Image _applyFilter(img.Image source) {
     final clone = img.Image.from(source);
+    img.adjustColor(clone, brightness: _brightness, contrast: _contrast);
     switch (_filter) {
       case 'Black & White':
         img.grayscale(clone);
@@ -313,13 +318,16 @@ class _DocumentScannerScreenState extends State<DocumentScannerScreen> {
         }
       case 'Grayscale':
         img.grayscale(clone);
-      case 'Enhanced':
+      case 'Auto Enhance':
         img.adjustColor(
           clone,
           contrast: 1.35,
           brightness: 1.08,
           saturation: 1.05,
         );
+      case 'Document':
+        img.grayscale(clone);
+        img.adjustColor(clone, contrast: 1.5, brightness: 1.04);
     }
     return clone;
   }
@@ -409,6 +417,24 @@ class _DocumentScannerScreenState extends State<DocumentScannerScreen> {
               icon: const Icon(Icons.photo_library_outlined),
               label: Text(tr(widget.bengali, 'Gallery', 'গ্যালারি')),
             ),
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => Scaffold(
+                    appBar: AppBar(
+                      title: Text(
+                        tr(widget.bengali, 'Photo Editor', 'ফটো এডিটর'),
+                      ),
+                    ),
+                    body: SafeArea(
+                      child: PhotoEditorScreen(bengali: widget.bengali),
+                    ),
+                  ),
+                ),
+              ),
+              icon: const Icon(Icons.auto_fix_high_rounded),
+              label: Text(tr(widget.bengali, 'Photo Editor', 'ফটো এডিটর')),
+            ),
           ],
         ),
         const SizedBox(height: 14),
@@ -424,17 +450,51 @@ class _DocumentScannerScreenState extends State<DocumentScannerScreen> {
               ),
             ),
           ),
+        if (preview != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              tr(
+                widget.bengali,
+                'Automatic edge detection estimates a rectangular crop. It does not reliably detect skewed corners; the crop sliders adjust the full sides, not individual corners.',
+                'স্বয়ংক্রিয় প্রান্ত শনাক্তকরণ আয়তাকার ক্রপ অনুমান করে। এটি হেলানো কোণা নির্ভরযোগ্যভাবে শনাক্ত করে না; ক্রপ স্লাইডার পুরো পাশ সামলায়, আলাদা কোণা নয়।',
+              ),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
         if (_current != null) ...[
           const SizedBox(height: 12),
           Text(tr(widget.bengali, 'Filter', 'ফিল্টার')),
           DropdownButtonFormField<String>(
             initialValue: _filter,
-            items: const ['Original', 'Black & White', 'Grayscale', 'Enhanced']
-                .map(
-                  (value) => DropdownMenuItem(value: value, child: Text(value)),
-                )
-                .toList(),
+            items:
+                const [
+                      'Original',
+                      'Auto Enhance',
+                      'Document',
+                      'Grayscale',
+                      'Black & White',
+                    ]
+                    .map(
+                      (value) =>
+                          DropdownMenuItem(value: value, child: Text(value)),
+                    )
+                    .toList(),
             onChanged: (value) => setState(() => _filter = value ?? 'Original'),
+          ),
+          Text(tr(widget.bengali, 'Brightness', 'উজ্জ্বলতা')),
+          Slider(
+            value: _brightness,
+            min: 0.7,
+            max: 1.3,
+            onChanged: (value) => setState(() => _brightness = value),
+          ),
+          Text(tr(widget.bengali, 'Contrast', 'কনট্রাস্ট')),
+          Slider(
+            value: _contrast,
+            min: 0.7,
+            max: 1.5,
+            onChanged: (value) => setState(() => _contrast = value),
           ),
           _cropSlider('Left', _left, (value) => setState(() => _left = value)),
           _cropSlider('Top', _top, (value) => setState(() => _top = value)),
@@ -559,6 +619,306 @@ class _DocumentScannerScreenState extends State<DocumentScannerScreen> {
   }
 }
 
+class PhotoEditorScreen extends StatefulWidget {
+  const PhotoEditorScreen({required this.bengali, super.key});
+  final bool bengali;
+
+  @override
+  State<PhotoEditorScreen> createState() => _PhotoEditorScreenState();
+}
+
+class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
+  final ImagePicker _picker = ImagePicker();
+  img.Image? _source;
+  img.Image? _preview;
+  final List<img.Image> _undo = [];
+  final List<img.Image> _redo = [];
+  String _filter = 'Original';
+  double _brightness = 1;
+  double _contrast = 1;
+  bool _processing = false;
+
+  Future<void> _pick(bool camera) async {
+    try {
+      final picked = await _picker.pickImage(
+        source: camera ? ImageSource.camera : ImageSource.gallery,
+        imageQuality: 100,
+        maxWidth: 4000,
+        maxHeight: 4000,
+      );
+      if (picked == null) return;
+      setState(() => _processing = true);
+      final decoded = img.decodeImage(await picked.readAsBytes());
+      if (decoded == null) throw const FormatException('Invalid image file');
+      setState(() {
+        _source = decoded;
+        _preview = img.Image.from(decoded);
+        _undo.clear();
+        _redo.clear();
+        _processing = false;
+        _updatePreview();
+      });
+    } catch (error) {
+      if (mounted) setState(() => _processing = false);
+      _showError(error);
+    }
+  }
+
+  void _remember() {
+    if (_preview != null) _undo.add(img.Image.from(_preview!));
+    _redo.clear();
+  }
+
+  void _updatePreview() {
+    if (_source == null) return;
+    var result = img.Image.from(_source!);
+    img.adjustColor(
+      result,
+      brightness: _brightness,
+      contrast: _contrast,
+      saturation: _filter == 'Vintage' ? 0.75 : 1,
+    );
+    if (_filter == 'Grayscale' || _filter == 'Black & White') {
+      img.grayscale(result);
+    }
+    if (_filter == 'Black & White') {
+      for (final pixel in result) {
+        final value = pixel.luminance < 128 ? 0 : 255;
+        pixel.r = value;
+        pixel.g = value;
+        pixel.b = value;
+      }
+    }
+    setState(() => _preview = result);
+  }
+
+  void _rotate() {
+    if (_preview == null) return;
+    _remember();
+    setState(() {
+      _source = img.copyRotate(_preview!, angle: 90);
+      _preview = img.Image.from(_source!);
+    });
+  }
+
+  void _cropSquare() {
+    if (_preview == null) return;
+    _remember();
+    final size = math.min(_preview!.width, _preview!.height);
+    final x = (_preview!.width - size) ~/ 2;
+    final y = (_preview!.height - size) ~/ 2;
+    setState(() {
+      _source = img.copyCrop(_preview!, x: x, y: y, width: size, height: size);
+      _preview = img.Image.from(_source!);
+    });
+  }
+
+  void _replaceBorderBackground() {
+    if (_preview == null) return;
+    _remember();
+    final result = img.Image.from(_preview!);
+    final base = result.getPixel(0, 0);
+    final visited = Uint8List(result.width * result.height);
+    final queue = <(int, int)>[(0, 0)];
+    while (queue.isNotEmpty) {
+      final (x, y) = queue.removeLast();
+      if (x < 0 || y < 0 || x >= result.width || y >= result.height) continue;
+      final index = y * result.width + x;
+      if (visited[index] == 1) continue;
+      visited[index] = 1;
+      final pixel = result.getPixel(x, y);
+      final difference =
+          (pixel.r - base.r).abs() +
+          (pixel.g - base.g).abs() +
+          (pixel.b - base.b).abs();
+      if (difference > 75) continue;
+      pixel.r = 255;
+      pixel.g = 255;
+      pixel.b = 255;
+      queue
+        ..add((x + 1, y))
+        ..add((x - 1, y))
+        ..add((x, y + 1))
+        ..add((x, y - 1));
+    }
+    setState(() {
+      _source = result;
+      _preview = img.Image.from(result);
+    });
+  }
+
+  void _undoAction() {
+    if (_undo.isEmpty || _preview == null) return;
+    _redo.add(img.Image.from(_preview!));
+    final previous = _undo.removeLast();
+    setState(() {
+      _source = img.Image.from(previous);
+      _preview = img.Image.from(previous);
+    });
+  }
+
+  void _redoAction() {
+    if (_redo.isEmpty || _preview == null) return;
+    _undo.add(img.Image.from(_preview!));
+    final next = _redo.removeLast();
+    setState(() {
+      _source = img.Image.from(next);
+      _preview = img.Image.from(next);
+    });
+  }
+
+  void _showError(Object error) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(tr(widget.bengali, 'Error: $error', 'ত্রুটি: $error')),
+      ),
+    );
+  }
+
+  Future<void> _export() async {
+    if (_preview == null) return;
+    await _saveBytes(
+      context,
+      img.encodeJpg(_preview!, quality: 96),
+      'doinondin_edited_${DateTime.now().millisecondsSinceEpoch}.jpg',
+      tr(widget.bengali, 'Edited photo saved', 'এডিট করা ফটো সংরক্ষিত'),
+    );
+  }
+
+  Future<void> _share() async {
+    if (_preview == null) return;
+    await _shareGeneratedBytes(
+      img.encodeJpg(_preview!, quality: 96),
+      'doinondin_edited_${DateTime.now().millisecondsSinceEpoch}.jpg',
+      'image/jpeg',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton.icon(
+              onPressed: _processing ? null : () => _pick(true),
+              icon: const Icon(Icons.camera_alt_outlined),
+              label: Text(tr(widget.bengali, 'Camera', 'ক্যামেরা')),
+            ),
+            OutlinedButton.icon(
+              onPressed: _processing ? null : () => _pick(false),
+              icon: const Icon(Icons.photo_library_outlined),
+              label: Text(tr(widget.bengali, 'Gallery', 'গ্যালারি')),
+            ),
+            IconButton(
+              tooltip: tr(widget.bengali, 'Undo', 'পূর্বাবস্থা'),
+              onPressed: _undoAction,
+              icon: const Icon(Icons.undo_rounded),
+            ),
+            IconButton(
+              tooltip: tr(widget.bengali, 'Redo', 'পুনরায় করুন'),
+              onPressed: _redoAction,
+              icon: const Icon(Icons.redo_rounded),
+            ),
+          ],
+        ),
+        if (_processing) const LinearProgressIndicator(),
+        if (_preview != null) ...[
+          const SizedBox(height: 12),
+          Card(
+            clipBehavior: Clip.antiAlias,
+            child: AspectRatio(
+              aspectRatio: _preview!.width / _preview!.height,
+              child: Image.memory(
+                Uint8List.fromList(img.encodeJpg(_preview!, quality: 90)),
+                fit: BoxFit.contain,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            initialValue: _filter,
+            decoration: InputDecoration(
+              labelText: tr(widget.bengali, 'Filter', 'ফিল্টার'),
+            ),
+            items: const ['Original', 'Grayscale', 'Black & White', 'Vintage']
+                .map(
+                  (value) => DropdownMenuItem(value: value, child: Text(value)),
+                )
+                .toList(),
+            onChanged: (value) {
+              _remember();
+              setState(() => _filter = value ?? 'Original');
+              _updatePreview();
+            },
+          ),
+          Text(tr(widget.bengali, 'Brightness', 'উজ্জ্বলতা')),
+          Slider(
+            value: _brightness,
+            min: 0.7,
+            max: 1.3,
+            onChanged: (value) => setState(() {
+              _brightness = value;
+              _updatePreview();
+            }),
+          ),
+          Text(tr(widget.bengali, 'Contrast', 'কনট্রাস্ট')),
+          Slider(
+            value: _contrast,
+            min: 0.7,
+            max: 1.5,
+            onChanged: (value) => setState(() {
+              _contrast = value;
+              _updatePreview();
+            }),
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _rotate,
+                icon: const Icon(Icons.rotate_right_rounded),
+                label: Text(tr(widget.bengali, 'Rotate', 'ঘোরান')),
+              ),
+              OutlinedButton.icon(
+                onPressed: _cropSquare,
+                icon: const Icon(Icons.crop_square_rounded),
+                label: Text(tr(widget.bengali, 'Crop square', 'বর্গাকার কাট')),
+              ),
+              OutlinedButton.icon(
+                onPressed: _replaceBorderBackground,
+                icon: const Icon(Icons.format_paint_outlined),
+                label: Text(
+                  tr(
+                    widget.bengali,
+                    'Set connected border background to white',
+                    'সীমানা-সংযুক্ত পটভূমি সাদা করুন',
+                  ),
+                ),
+              ),
+              FilledButton.icon(
+                onPressed: _export,
+                icon: const Icon(Icons.download_rounded),
+                label: Text(tr(widget.bengali, 'Save', 'সংরক্ষণ')),
+              ),
+              OutlinedButton.icon(
+                onPressed: _share,
+                icon: const Icon(Icons.share_rounded),
+                label: Text(tr(widget.bengali, 'Share', 'শেয়ার')),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 class _Point {
   const _Point(this.x, this.y);
   final double x;
@@ -660,27 +1020,6 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
     );
   }
 
-  Set<int> _parsePages(int count) {
-    final result = <int>{};
-    if (_pageSelection.trim().isEmpty) return result;
-    for (final part in _pageSelection.split(',')) {
-      final range = part.trim().split('-');
-      if (range.length == 1) {
-        final page = int.tryParse(range[0]);
-        if (page != null && page >= 1 && page <= count) result.add(page - 1);
-      } else if (range.length == 2) {
-        final start = int.tryParse(range[0]);
-        final end = int.tryParse(range[1]);
-        if (start != null && end != null) {
-          for (var page = start; page <= end; page++) {
-            if (page >= 1 && page <= count) result.add(page - 1);
-          }
-        }
-      }
-    }
-    return result;
-  }
-
   Future<PdfDocument?> _openPdf(String path) async {
     try {
       final bytes = await File(path).readAsBytes();
@@ -760,9 +1099,7 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
         final source = await _openPdf(path);
         if (source == null) return;
         for (var i = 0; i < source.pages.count; i++) {
-          final template = source.pages[i].createTemplate();
-          final page = output.pages.add();
-          page.graphics.drawPdfTemplate(template, Offset.zero, page.size);
+          _copyPage(output, source.pages[i]);
         }
         source.dispose();
       }
@@ -796,7 +1133,14 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
     }
     final source = await _openPdf(_pdfPaths.first);
     if (source == null) return;
-    final selected = _parsePages(source.pages.count);
+    late final Set<int> selected;
+    try {
+      selected = parsePdfPageSelection(_pageSelection, source.pages.count);
+    } on FormatException catch (error) {
+      source.dispose();
+      _showError(error);
+      return;
+    }
     if (selected.isEmpty) {
       source.dispose();
       _showError(
@@ -808,14 +1152,23 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
       );
       return;
     }
+    if (delete && selected.length == source.pages.count) {
+      source.dispose();
+      _showError(
+        tr(
+          widget.bengali,
+          'At least one page must remain in the PDF',
+          'PDF-এ অন্তত একটি পৃষ্ঠা রাখতে হবে',
+        ),
+      );
+      return;
+    }
     setState(() => _working = true);
     final output = PdfDocument();
     try {
       for (var i = 0; i < source.pages.count; i++) {
         if (delete ? !selected.contains(i) : selected.contains(i)) {
-          final template = source.pages[i].createTemplate();
-          final page = output.pages.add();
-          page.graphics.drawPdfTemplate(template, Offset.zero, page.size);
+          _copyPage(output, source.pages[i]);
         }
       }
       final bytes = await output.save();
@@ -845,7 +1198,10 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
       return;
     }
     try {
-      final selected = _parsePages(source.pages.count);
+      final selected = parsePdfPageSelection(
+        _pageSelection,
+        source.pages.count,
+      );
       if (selected.isEmpty) {
         for (var i = 0; i < source.pages.count; i++) {
           selected.add(i);
@@ -879,18 +1235,15 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
       if (mounted) setState(() => _working = false);
       return;
     }
+    final output = PdfDocument();
     try {
       final originalPath = _pdfPaths.first;
       final originalSize = await File(originalPath).length();
-      final output = PdfDocument();
       for (var i = 0; i < source.pages.count; i++) {
-        final template = source.pages[i].createTemplate();
-        final page = output.pages.add();
-        page.graphics.drawPdfTemplate(template, Offset.zero, page.size);
+        _copyPage(output, source.pages[i]);
       }
       final bytes = await output.save();
       final compressedSize = bytes.length;
-      output.dispose();
       if (compressedSize < originalSize) {
         final path = await _savePdf(
           bytes,
@@ -918,9 +1271,18 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
     } catch (error) {
       _showError(error);
     } finally {
+      output.dispose();
       source.dispose();
       if (mounted) setState(() => _working = false);
     }
+  }
+
+  void _copyPage(PdfDocument destination, PdfPage source) {
+    final size = source.size;
+    final template = source.createTemplate();
+    destination.pageSettings = PdfPageSettings(size);
+    final page = destination.pages.add()..rotation = source.rotation;
+    page.graphics.drawPdfTemplate(template, Offset.zero, size);
   }
 
   String _formatSize(int bytes) {
@@ -1038,8 +1400,8 @@ class _PdfToolsScreenState extends State<PdfToolsScreen> {
           icon: Icons.call_split_outlined,
           label: tr(
             widget.bengali,
-            'Split selected pages',
-            'নির্বাচিত পৃষ্ঠা আলাদা',
+            'Extract selected pages',
+            'নির্বাচিত পৃষ্ঠা বের করুন',
           ),
           onTap: _working ? null : () => _splitOrDelete(delete: false),
         ),
@@ -1234,9 +1596,12 @@ class _PassportPhotoScreenState extends State<PassportPhotoScreen> {
   }
 
   void _replaceBorderBackground(img.Image image) {
-    final target = _background == 'Blue'
-        ? (r: 90, g: 155, b: 220)
-        : (r: 245, g: 245, b: 245);
+    final target = switch (_background) {
+      'Blue' => (r: 90, g: 155, b: 220),
+      'Gray' => (r: 220, g: 220, b: 220),
+      'Black' => (r: 20, g: 20, b: 20),
+      _ => (r: 255, g: 255, b: 255),
+    };
     final borderPixels = <(int, int)>[];
     for (var x = 0; x < image.width; x++) {
       borderPixels.add((x, 0));
@@ -1439,7 +1804,7 @@ class _PassportPhotoScreenState extends State<PassportPhotoScreen> {
           decoration: InputDecoration(
             labelText: tr(widget.bengali, 'Background', 'পটভূমি'),
           ),
-          items: const ['Original', 'White', 'Blue']
+          items: const ['Original', 'White', 'Blue', 'Gray', 'Black']
               .map(
                 (value) => DropdownMenuItem(value: value, child: Text(value)),
               )

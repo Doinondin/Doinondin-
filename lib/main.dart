@@ -601,6 +601,15 @@ const toolCatalog = <ToolSpec>[
     icon: Icons.badge_outlined,
     description: 'Create correctly sized passport photos',
   ),
+  ToolSpec(
+    id: 'fitness',
+    name: 'Fitness Tracker',
+    bengaliName: 'ফিটনেস ট্র্যাকার',
+    category: 'Finance & Health',
+    bengaliCategory: 'অর্থ ও স্বাস্থ্য',
+    icon: Icons.fitness_center_rounded,
+    description: 'Track steps, workouts and locally stored activity',
+  ),
 ];
 
 class DoinondinHomePage extends StatefulWidget {
@@ -615,6 +624,7 @@ class DoinondinHomePage extends StatefulWidget {
 class _DoinondinHomePageState extends State<DoinondinHomePage> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
+  int _selectedIndex = 0;
 
   @override
   void dispose() {
@@ -633,6 +643,30 @@ class _DoinondinHomePageState extends State<DoinondinHomePage> {
 
   Widget _buildHome(BuildContext context, bool bengali) {
     final theme = Theme.of(context);
+    if (_selectedIndex == 2) {
+      return _buildNavigationScaffold(
+        context,
+        bengali ? 'করণীয়' : 'Tasks',
+        bengali,
+        _buildTaskPage(context, bengali),
+      );
+    }
+    if (_selectedIndex == 3) {
+      return _buildNavigationScaffold(
+        context,
+        bengali ? 'অর্থ' : 'Finance',
+        bengali,
+        _buildFinancePage(context, bengali),
+      );
+    }
+    if (_selectedIndex == 4) {
+      return _buildNavigationScaffold(
+        context,
+        bengali ? 'সেটিংস' : 'Settings',
+        bengali,
+        _buildSettingsPage(context, bengali),
+      );
+    }
     final query = _query.trim().toLowerCase();
     final tools = toolCatalog.where((tool) {
       return query.isEmpty ||
@@ -691,6 +725,44 @@ class _DoinondinHomePageState extends State<DoinondinHomePage> {
                       ),
                     ),
                     const SizedBox(height: 20),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFF16A889), Color(0xFF08766D)],
+                        ),
+                        borderRadius: BorderRadius.circular(22),
+                      ),
+                      child: const Row(
+                        children: [
+                          _DoinondinLogo(size: 52),
+                          SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Doinondin Premium',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 16,
+                                  ),
+                                ),
+                                SizedBox(height: 4),
+                                Text(
+                                  'Your everyday smart toolkit',
+                                  style: TextStyle(color: Colors.white70),
+                                ),
+                              ],
+                            ),
+                          ),
+                          _PremiumBadge(compact: true),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
                     TextField(
                       controller: _searchController,
                       onChanged: (value) => setState(() => _query = value),
@@ -810,6 +882,184 @@ class _DoinondinHomePageState extends State<DoinondinHomePage> {
           ],
         ),
       ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _selectedIndex,
+        onDestinationSelected: (index) =>
+            setState(() => _selectedIndex = index),
+        destinations: [
+          NavigationDestination(
+            icon: const Icon(Icons.home_outlined),
+            selectedIcon: const Icon(Icons.home_rounded),
+            label: bengali ? 'হোম' : 'Home',
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.grid_view_outlined),
+            selectedIcon: const Icon(Icons.grid_view_rounded),
+            label: bengali ? 'টুল' : 'Tools',
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.task_alt_outlined),
+            selectedIcon: const Icon(Icons.task_alt_rounded),
+            label: bengali ? 'করণীয়' : 'Tasks',
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.account_balance_wallet_outlined),
+            selectedIcon: const Icon(Icons.account_balance_wallet_rounded),
+            label: bengali ? 'অর্থ' : 'Finance',
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.settings_outlined),
+            selectedIcon: const Icon(Icons.settings_rounded),
+            label: bengali ? 'সেটিংস' : 'Settings',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNavigationScaffold(
+    BuildContext context,
+    String title,
+    bool bengali,
+    Widget body,
+  ) {
+    return Scaffold(
+      appBar: AppBar(title: Text(title)),
+      body: SafeArea(child: body),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _selectedIndex,
+        onDestinationSelected: (index) =>
+            setState(() => _selectedIndex = index),
+        destinations: [
+          NavigationDestination(
+            icon: const Icon(Icons.home_outlined),
+            selectedIcon: const Icon(Icons.home_rounded),
+            label: bengali ? 'হোম' : 'Home',
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.grid_view_outlined),
+            selectedIcon: const Icon(Icons.grid_view_rounded),
+            label: bengali ? 'টুল' : 'Tools',
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.task_alt_outlined),
+            selectedIcon: const Icon(Icons.task_alt_rounded),
+            label: bengali ? 'করণীয়' : 'Tasks',
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.account_balance_wallet_outlined),
+            selectedIcon: const Icon(Icons.account_balance_wallet_rounded),
+            label: bengali ? 'অর্থ' : 'Finance',
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.settings_outlined),
+            selectedIcon: const Icon(Icons.settings_rounded),
+            label: bengali ? 'সেটিংস' : 'Settings',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTaskPage(BuildContext context, bool bengali) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: ['todo', 'calendar', 'reminders', 'shopping']
+          .map((id) => toolCatalog.firstWhere((tool) => tool.id == id))
+          .map(
+            (tool) => Card(
+              child: ListTile(
+                leading: Icon(tool.icon),
+                title: Text(bengali ? tool.bengaliName : tool.name),
+                subtitle: Text(tool.description),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ToolScreen(tool: tool, bengali: bengali),
+                  ),
+                ),
+              ),
+            ),
+          )
+          .toList(),
+    );
+  }
+
+  Widget _buildFinancePage(BuildContext context, bool bengali) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: ['income', 'expenses', 'bmi']
+          .map((id) => toolCatalog.firstWhere((tool) => tool.id == id))
+          .map(
+            (tool) => Card(
+              child: ListTile(
+                leading: Icon(tool.icon),
+                title: Text(bengali ? tool.bengaliName : tool.name),
+                subtitle: Text(tool.description),
+                trailing: const Icon(Icons.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ToolScreen(tool: tool, bengali: bengali),
+                  ),
+                ),
+              ),
+            ),
+          )
+          .toList(),
+    );
+  }
+
+  Widget _buildSettingsPage(BuildContext context, bool bengali) {
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        Text(
+          bengali ? 'থিম' : 'Appearance',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const SizedBox(height: 10),
+        DropdownButtonFormField<ThemeMode>(
+          initialValue: widget.settings.themeMode,
+          decoration: InputDecoration(labelText: bengali ? 'থিম' : 'Theme'),
+          items: [
+            DropdownMenuItem(
+              value: ThemeMode.system,
+              child: Text(bengali ? 'সিস্টেম ডিফল্ট' : 'System Default'),
+            ),
+            DropdownMenuItem(
+              value: ThemeMode.light,
+              child: Text(bengali ? 'হালকা' : 'Light'),
+            ),
+            DropdownMenuItem(
+              value: ThemeMode.dark,
+              child: Text(bengali ? 'গাঢ়' : 'Dark'),
+            ),
+          ],
+          onChanged: (value) {
+            if (value != null) widget.settings.setTheme(value);
+          },
+        ),
+        const SizedBox(height: 18),
+        DropdownButtonFormField<String>(
+          initialValue: widget.settings.locale.languageCode,
+          decoration: InputDecoration(labelText: bengali ? 'ভাষা' : 'Language'),
+          items: const [
+            DropdownMenuItem(value: 'en', child: Text('English')),
+            DropdownMenuItem(value: 'bn', child: Text('বাংলা')),
+          ],
+          onChanged: (value) {
+            if (value != null) widget.settings.setLanguage(value);
+          },
+        ),
+        const SizedBox(height: 24),
+        const Divider(),
+        const SizedBox(height: 12),
+        const Text('Doinondin'),
+        const SizedBox(height: 4),
+        const Text('Your Everyday Smart Toolkit'),
+        const SizedBox(height: 12),
+        const Text('Developer by: Lifat-Sumaiya'),
+      ],
     );
   }
 

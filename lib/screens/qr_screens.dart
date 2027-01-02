@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show ImageByteFormat;
+import 'dart:ui' as ui;
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:gal/gal.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -23,6 +24,7 @@ class QrGeneratorScreen extends StatefulWidget {
 class _QrGeneratorScreenState extends State<QrGeneratorScreen> {
   final _text = TextEditingController();
   bool _isSaving = false;
+  Color _backgroundColor = Colors.white;
 
   @override
   void dispose() {
@@ -50,6 +52,23 @@ class _QrGeneratorScreenState extends State<QrGeneratorScreen> {
           ),
         ),
         const SizedBox(height: 20),
+        DropdownButtonFormField<Color>(
+          initialValue: _backgroundColor,
+          decoration: fieldDecoration(
+            tr('QR background', 'QR পটভূমি', widget.bengali),
+          ),
+          items: const [
+            DropdownMenuItem(value: Color(0xFFFFFFFF), child: Text('White')),
+            DropdownMenuItem(value: Color(0xFFE8F5F2), child: Text('Mint')),
+            DropdownMenuItem(
+              value: Color(0xFFE3F2FD),
+              child: Text('Light blue'),
+            ),
+          ],
+          onChanged: (value) =>
+              setState(() => _backgroundColor = value ?? Colors.white),
+        ),
+        const SizedBox(height: 12),
         if (value.isNotEmpty)
           Card(
             child: Padding(
@@ -59,7 +78,7 @@ class _QrGeneratorScreenState extends State<QrGeneratorScreen> {
                   data: value,
                   version: QrVersions.auto,
                   size: 232,
-                  backgroundColor: Colors.white,
+                  backgroundColor: _backgroundColor,
                   errorCorrectionLevel: QrErrorCorrectLevel.M,
                 ),
               ),
@@ -124,9 +143,19 @@ class _QrGeneratorScreenState extends State<QrGeneratorScreen> {
         color: Color(0xFF000000),
       ),
     );
-    final data = await painter.toImageData(1024, format: ImageByteFormat.png);
-    if (data == null) throw StateError('Could not render QR image');
-    return data.buffer.asUint8List();
+    const size = 1024;
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder)
+      ..drawColor(_backgroundColor, ui.BlendMode.src);
+    painter.paint(canvas, const Size.square(1024));
+    final image = await recorder.endRecording().toImage(size, size);
+    try {
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      if (data == null) throw StateError('Could not render QR image');
+      return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    } finally {
+      image.dispose();
+    }
   }
 
   Future<File> _writeImage() async {
@@ -142,10 +171,11 @@ class _QrGeneratorScreenState extends State<QrGeneratorScreen> {
     setState(() => _isSaving = true);
     try {
       final file = await _writeImage();
+      await Gal.putImage(file.path, album: 'Doinondin');
       if (mounted) {
         showToolMessage(
           context,
-          '${tr('Saved to', 'সংরক্ষিত হয়েছে', widget.bengali)} ${file.path}',
+          tr('Saved to Gallery', 'গ্যালারিতে সংরক্ষিত হয়েছে', widget.bengali),
         );
       }
     } catch (error) {

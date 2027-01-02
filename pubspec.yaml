@@ -48,17 +48,21 @@ dependencies:
   mobile_scanner: ^7.5.1
   qr_flutter: ^4.1.0
   flutter_local_notifications: ^23.2.0
+  health: ^13.3.1
   timezone: ^0.11.2
   flutter_timezone: ^5.0.1
   url_launcher: ^6.3.3
   share_plus: ^12.0.1
+  gal: ^2.3.2
   image_picker: ^1.2.4
   file_picker: ^10.3.8
   permission_handler: ^12.0.1
   image: ^4.5.4
+  pedometer: ^4.2.0
   pdf: ^3.11.3
   printing: ^5.14.2
   syncfusion_flutter_pdf: ^36.1.32
+  connectivity_plus: ^7.3.1
 
 dev_dependencies:
   flutter_test:

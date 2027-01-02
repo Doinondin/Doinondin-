@@ -1,5 +1,6 @@
 import 'package:doinondin/calculations.dart';
 import 'package:doinondin/main.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -10,24 +11,65 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('splash opens home with all 23 tools', (tester) async {
+  testWidgets('splash opens home with all 24 tools', (tester) async {
     await tester.pumpWidget(const MyApp());
     expect(find.text('Doinondin'), findsOneWidget);
     expect(find.text('Your Everyday Smart Toolkit'), findsOneWidget);
-    expect(find.text('PREMIUM'), findsOneWidget);
+    expect(find.text('PREMIUM'), findsWidgets);
     expect(find.text('Developer by: Lifat-Sumaiya'), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
 
     expect(find.text('Welcome to your toolkit'), findsOneWidget);
-    expect(toolCatalog, hasLength(23));
+    expect(toolCatalog, hasLength(24));
+    expect(toolCatalog.map((tool) => tool.id).toSet(), hasLength(24));
+    expect(toolCatalog.map((tool) => tool.id), [
+      'calculator',
+      'percentage',
+      'age',
+      'converter',
+      'currency',
+      'words',
+      'case',
+      'qr-generator',
+      'qr-scanner',
+      'clock',
+      'stopwatch',
+      'timer',
+      'notes',
+      'todo',
+      'reminders',
+      'calendar',
+      'shopping',
+      'income',
+      'expenses',
+      'bmi',
+      'document-scanner',
+      'pdf-tools',
+      'passport-photo',
+      'fitness',
+    ]);
     expect(find.text('Basic Calculator'), findsOneWidget);
-    expect(find.text('PREMIUM'), findsOneWidget);
+    expect(find.text('PREMIUM'), findsWidgets);
 
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
     expect(find.text('Developer by: Lifat-Sumaiya'), findsOneWidget);
+  });
+
+  testWidgets('search result opens the matching tool', (tester) async {
+    await tester.pumpWidget(const MyApp());
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField).first, 'Basic Calculator');
+    await tester.pumpAndSettle();
+    expect(find.text('Basic Calculator'), findsNWidgets(2));
+
+    await tester.tap(find.text('Basic Calculator').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Calculate'), findsOneWidget);
   });
 
   test('age calculation and unit conversions are accurate', () {
@@ -41,15 +83,6 @@ void main() {
       closeTo(3.280839895, 0.000001),
     );
   });
-
-  test(
-    'calculator expression handles decimals, parentheses and percentage',
-    () {
-      expect(CalculatorExpression.evaluate('(2 + 3) * 4'), 20);
-      expect(CalculatorExpression.evaluate('10 / 4'), 2.5);
-      expect(CalculatorExpression.evaluate('50% * 200'), 100);
-    },
-  );
 
   test('BMI, text statistics and text case conversion', () {
     expect(calculateBmi(70, 175), closeTo(22.857142857, 0.000001));

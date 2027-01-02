@@ -1,11 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../calculations.dart';
+import '../currency_rates.dart';
 
 String tr(String english, String bengali, bool isBengali) =>
     isBengali ? bengali : english;
@@ -56,11 +60,10 @@ class _BasicCalculatorScreenState extends State<BasicCalculatorScreen> {
 
   void _evaluate() {
     try {
-      final result = CalculatorExpression.evaluate(_expression);
+      final result = CalculatorExpression.evaluateString(_expression);
       setState(() {
-        _result = result
-            .toStringAsPrecision(12)
-            .replaceFirst(RegExp(r'\.?0+$'), '');
+        _result = result;
+        _expression = result;
         _error = null;
       });
     } on FormatException catch (error) {
@@ -75,11 +78,12 @@ class _BasicCalculatorScreenState extends State<BasicCalculatorScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     const keys = [
-      ['C', 'DEL', '(', ')'],
-      ['7', '8', '9', '/'],
+      ['AC', '+/-', '%', '/'],
+      ['7', '8', '9', '*'],
       ['4', '5', '6', '*'],
       ['1', '2', '3', '-'],
-      ['%', '0', '.', '+'],
+      ['(', '0', '.', '+'],
+      ['DEL', ')', '', '='],
     ];
     return Padding(
       padding: const EdgeInsets.all(20),
@@ -130,7 +134,7 @@ class _BasicCalculatorScreenState extends State<BasicCalculatorScreen> {
                           label: key,
                           highlighted: key == 'C' || key == 'DEL',
                           onPressed: () {
-                            if (key == 'C') {
+                            if (key == 'AC' || key == 'C') {
                               setState(() {
                                 _expression = '';
                                 _result = null;
@@ -145,8 +149,19 @@ class _BasicCalculatorScreenState extends State<BasicCalculatorScreen> {
                                   ),
                                 );
                               }
+                            } else if (key == '+/-') {
+                              setState(() {
+                                if (_expression.startsWith('-')) {
+                                  _expression = _expression.substring(1);
+                                } else if (_expression.isNotEmpty) {
+                                  _expression = '-$_expression';
+                                }
+                                _error = null;
+                              });
+                            } else if (key == '=') {
+                              _evaluate();
                             } else {
-                              _input(key);
+                              if (key.isNotEmpty) _input(key);
                             }
                           },
                         ),
@@ -582,7 +597,8 @@ class CurrencyConverterScreen extends StatefulWidget {
       _CurrencyConverterScreenState();
 }
 
-class _CurrencyConverterScreenState extends State<CurrencyConverterScreen> {
+class _CurrencyConverterScreenState extends State<CurrencyConverterScreen>
+    with WidgetsBindingObserver {
   static const _currencies = [
     'USD',
     'EUR',
@@ -593,45 +609,95 @@ class _CurrencyConverterScreenState extends State<CurrencyConverterScreen> {
     'CAD',
     'AUD',
   ];
-  static const _offline = <String, double>{
-    'USD': 1,
-    'EUR': 0.92,
-    'GBP': 0.79,
-    'BDT': 119.5,
-    'INR': 83.1,
-    'JPY': 149.4,
-    'CAD': 1.36,
-    'AUD': 1.52,
-  };
+  static const _cacheKey = 'currency_rates_snapshot';
   final _amount = TextEditingController(text: '1');
   final _manualRate = TextEditingController();
+  final _connectivity = Connectivity();
+  Timer? _refreshTimer;
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
   String _from = 'USD';
   String _to = 'BDT';
-  Map<String, double> _rates = _offline;
-  DateTime? _updated;
+  CurrencyRatesSnapshot? _snapshot;
+  DateTime? _lastFetchedAt;
+  String _rateSource = 'none';
   String? _status;
   bool _isUpdating = false;
   bool _manualMode = false;
 
+  bool get _needsAutomaticRefresh {
+    final snapshot = _snapshot;
+    final lastFetchedAt = _lastFetchedAt;
+    return snapshot == null ||
+        _rateSource != 'live' ||
+        lastFetchedAt == null ||
+        DateTime.now().difference(lastFetchedAt) > const Duration(hours: 6);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_loadCachedRates());
+    _connectivitySubscription = _connectivity.onConnectivityChanged.listen(
+      (results) {
+        if (results.contains(ConnectivityResult.none)) {
+          if (mounted && _snapshot != null) {
+            setState(() {
+              _rateSource = 'cached';
+              _status = null;
+            });
+          }
+        } else {
+          unawaited(_updateRates());
+        }
+      },
+      onError: (Object error) {
+        if (mounted) {
+          setState(
+            () => _status =
+                '${tr('Could not monitor network status.', 'নেটওয়ার্ক অবস্থা পর্যবেক্ষণ করা যায়নি।', widget.bengali)} $error',
+          );
+        }
+      },
+    );
+    _refreshTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (_needsAutomaticRefresh) unawaited(_updateRates());
+    });
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _refreshTimer?.cancel();
+    _connectivitySubscription?.cancel();
     _amount.dispose();
     _manualRate.dispose();
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _needsAutomaticRefresh) {
+      unawaited(_updateRates());
+    }
+  }
+
   double? get _result {
     final amount = double.tryParse(_amount.text);
-    if (amount == null) return null;
+    if (amount == null || !amount.isFinite) return null;
     if (_manualMode) {
       final rate = double.tryParse(_manualRate.text);
-      return rate == null || rate <= 0 ? null : amount * rate;
+      if (rate == null) return null;
+      return convertCurrencyAtManualRate(amount: amount, rate: rate);
     }
-    final fromRate = _rates[_from];
-    final toRate = _rates[_to];
-    return fromRate == null || toRate == null
-        ? null
-        : amount / fromRate * toRate;
+    final snapshot = _snapshot;
+    if (snapshot == null) return null;
+    return convertCurrency(
+      amount: amount,
+      from: _from,
+      to: _to,
+      rates: snapshot.rates,
+    );
   }
 
   @override
@@ -650,10 +716,7 @@ class _CurrencyConverterScreenState extends State<CurrencyConverterScreen> {
         Row(
           children: [
             Expanded(
-              child: _currencyDropdown(
-                _from,
-                (value) => setState(() => _from = value!),
-              ),
+              child: _currencyDropdown(_from, (value) => _changeFrom(value)),
             ),
             IconButton(
               tooltip: tr('Swap currencies', 'মুদ্রা অদলবদল', widget.bengali),
@@ -666,10 +729,7 @@ class _CurrencyConverterScreenState extends State<CurrencyConverterScreen> {
               icon: const Icon(Icons.swap_horiz_rounded),
             ),
             Expanded(
-              child: _currencyDropdown(
-                _to,
-                (value) => setState(() => _to = value!),
-              ),
+              child: _currencyDropdown(_to, (value) => _changeTo(value)),
             ),
           ],
         ),
@@ -689,10 +749,13 @@ class _CurrencyConverterScreenState extends State<CurrencyConverterScreen> {
           value: _manualMode,
           onChanged: (value) => setState(() {
             _manualMode = value;
-            if (value && _manualRate.text.isEmpty) {
-              final from = _rates[_from] ?? 1;
-              final to = _rates[_to] ?? 1;
-              _manualRate.text = (to / from).toStringAsFixed(5);
+            final snapshot = _snapshot;
+            if (value && _manualRate.text.isEmpty && snapshot != null) {
+              final from = snapshot.rates[_from];
+              final to = snapshot.rates[_to];
+              if (from != null && to != null) {
+                _manualRate.text = (to / from).toStringAsPrecision(8);
+              }
             }
           }),
         ),
@@ -704,6 +767,18 @@ class _CurrencyConverterScreenState extends State<CurrencyConverterScreen> {
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             decoration: fieldDecoration('1 $_from = ? $_to'),
           ),
+          if (_manualRate.text.isNotEmpty &&
+              (double.tryParse(_manualRate.text) == null ||
+                  !double.parse(_manualRate.text).isFinite ||
+                  double.parse(_manualRate.text) <= 0))
+            Text(
+              tr(
+                'Enter a positive, finite rate.',
+                'ধনাত্মক এবং সঠিক বিনিময় হার লিখুন।',
+                widget.bengali,
+              ),
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
         ],
         const SizedBox(height: 18),
         _ResultCard(
@@ -717,21 +792,7 @@ class _CurrencyConverterScreenState extends State<CurrencyConverterScreen> {
               : '${NumberFormat('#,##0.00####').format(result)} $_to',
         ),
         const SizedBox(height: 14),
-        Text(
-          _manualMode
-              ? tr(
-                  'Using your manual exchange rate.',
-                  'আপনার দেওয়া বিনিময় হার ব্যবহৃত হচ্ছে।',
-                  widget.bengali,
-                )
-              : _updated == null
-              ? tr(
-                  'Offline reference rates. Update online when connected.',
-                  'অফলাইন রেফারেন্স হার। ইন্টারনেট থাকলে আপডেট করুন।',
-                  widget.bengali,
-                )
-              : '${tr('Rates updated', 'হার আপডেট হয়েছে', widget.bengali)} ${DateFormat.yMd().add_jm().format(_updated!)}',
-        ),
+        _buildRateStatus(),
         if (_status != null) ...[
           const SizedBox(height: 8),
           Text(
@@ -768,57 +829,158 @@ class _CurrencyConverterScreenState extends State<CurrencyConverterScreen> {
         onChanged: onChanged,
       );
 
+  void _changeFrom(String? value) {
+    if (value == null || value == _from) return;
+    setState(() {
+      _from = value;
+      if (_manualMode) _manualRate.clear();
+    });
+  }
+
+  void _changeTo(String? value) {
+    if (value == null || value == _to) return;
+    setState(() {
+      _to = value;
+      if (_manualMode) _manualRate.clear();
+    });
+  }
+
+  Widget _buildRateStatus() {
+    final snapshot = _snapshot;
+    final message = switch (_rateSource) {
+      'live' => tr('Live rates', 'সরাসরি হালনাগাদ হার', widget.bengali),
+      'cached' => tr(
+        'Offline — using last updated rates',
+        'অফলাইন — সর্বশেষ হালনাগাদ হার ব্যবহার করা হচ্ছে',
+        widget.bengali,
+      ),
+      _ => tr(
+        'No rates available yet. Connect to the internet to download rates.',
+        'এখনও কোনো হার নেই। হার ডাউনলোড করতে ইন্টারনেটে সংযোগ দিন।',
+        widget.bengali,
+      ),
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          _manualMode
+              ? '${tr('Manual rate override', 'নিজে দেওয়া হার', widget.bengali)} · $message'
+              : message,
+        ),
+        if (snapshot != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            '${tr('Last updated', 'সর্বশেষ হালনাগাদ', widget.bengali)}: '
+            '${DateFormat.yMd().add_jm().format(snapshot.updatedAt)}',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Future<void> _loadCachedRates() async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final json = preferences.getString(_cacheKey);
+      if (json != null) {
+        try {
+          final cacheData = jsonDecode(json);
+          final snapshot = CurrencyRatesSnapshot.fromCacheJson(
+            cacheData,
+            _currencies,
+          );
+          if (mounted) {
+            setState(() {
+              _snapshot = snapshot;
+              final fetchedAt = cacheData is Map<String, dynamic>
+                  ? cacheData['fetchedAt']
+                  : null;
+              _lastFetchedAt = fetchedAt is String
+                  ? DateTime.tryParse(fetchedAt) ?? snapshot.updatedAt
+                  : snapshot.updatedAt;
+              _rateSource = 'cached';
+            });
+          }
+        } on FormatException {
+          await preferences.remove(_cacheKey);
+          if (mounted) {
+            setState(() {
+              _rateSource = 'none';
+              _status = tr(
+                'The saved rates were invalid and have been discarded.',
+                'সংরক্ষিত হার সঠিক ছিল না, তাই মুছে ফেলা হয়েছে।',
+                widget.bengali,
+              );
+            });
+          }
+        }
+      }
+      await _updateRates();
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _status =
+              '${tr('Could not load saved rates.', 'সংরক্ষিত হার লোড করা যায়নি।', widget.bengali)} $error',
+        );
+      }
+    }
+  }
+
   Future<void> _updateRates() async {
+    if (_isUpdating) return;
     setState(() {
       _isUpdating = true;
       _status = null;
     });
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 10);
     try {
-      final request = await client.getUrl(
-        Uri.https('open.er-api.com', '/v6/latest/USD'),
-      );
-      final response = await request.close().timeout(
-        const Duration(seconds: 15),
-      );
-      final body = await response.transform(utf8.decoder).join();
-      if (response.statusCode != HttpStatus.ok) {
-        throw HttpException(
-          'Exchange-rate service returned ${response.statusCode}',
+      final snapshot = await fetchCurrencyRates(_currencies);
+      if (!mounted) return;
+      final fetchedAt = DateTime.now();
+      setState(() {
+        _snapshot = snapshot;
+        _lastFetchedAt = fetchedAt;
+        _rateSource = 'live';
+      });
+      try {
+        final preferences = await SharedPreferences.getInstance();
+        final saved = await preferences.setString(
+          _cacheKey,
+          jsonEncode({
+            ...snapshot.toCacheJson(),
+            'fetchedAt': fetchedAt.toIso8601String(),
+          }),
         );
+        if (!saved) throw StateError('Could not save the exchange-rate cache');
+      } catch (error) {
+        if (mounted) {
+          setState(
+            () => _status =
+                '${tr('Rates are live, but could not be cached for offline use.', 'হার সরাসরি হালনাগাদ, তবে অফলাইনের জন্য সংরক্ষণ করা যায়নি।', widget.bengali)} $error',
+          );
+        }
       }
-      final decoded = jsonDecode(body);
-      if (decoded is! Map<String, dynamic> ||
-          decoded['result'] != 'success' ||
-          decoded['rates'] is! Map) {
-        throw const FormatException(
-          'Exchange-rate service returned an invalid response',
-        );
-      }
-      final rates = <String, double>{};
-      for (final currency in _currencies) {
-        final rate = (decoded['rates'] as Map)[currency];
-        if (rate is num && rate > 0) rates[currency] = rate.toDouble();
-      }
-      if (rates.length != _currencies.length) {
-        throw const FormatException(
-          'Exchange-rate response is missing supported currencies',
-        );
-      }
+    } on SocketException {
       if (!mounted) return;
       setState(() {
-        _rates = rates;
-        _updated = DateTime.now();
+        if (_snapshot != null) _rateSource = 'cached';
+        _status = null;
+      });
+    } on TimeoutException {
+      if (!mounted) return;
+      setState(() {
+        if (_snapshot != null) _rateSource = 'cached';
+        _status = null;
       });
     } on Object catch (error) {
       if (!mounted) return;
-      setState(
-        () => _status =
-            '${tr('Could not update rates; offline rates remain active.', 'হার আপডেট করা যায়নি; অফলাইন হার চালু আছে।', widget.bengali)} $error',
-      );
+      setState(() {
+        if (_snapshot != null) _rateSource = 'cached';
+        _status =
+            '${tr('Could not update rates; saved rates remain available.', 'হার হালনাগাদ করা যায়নি; সংরক্ষিত হার ব্যবহার করা হচ্ছে।', widget.bengali)} $error';
+      });
     } finally {
-      client.close(force: true);
       if (mounted) setState(() => _isUpdating = false);
     }
   }

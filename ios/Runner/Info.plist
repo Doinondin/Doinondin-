@@ -26,6 +26,10 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSMotionUsageDescription</key>
+	<string>Doinondin uses motion activity to count your steps when you enable the fitness step sensor.</string>
+	<key>NSHealthShareUsageDescription</key>
+	<string>Doinondin reads your step totals from Apple Health only when you choose to import them.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

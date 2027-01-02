@@ -6,6 +6,7 @@ import 'screens/persistent_screens.dart';
 import 'screens/qr_screens.dart';
 import 'screens/time_screens.dart';
 import 'screens/document_tools_screens.dart';
+import 'screens/fitness_tracker_screen.dart';
 
 class ToolScreen extends StatelessWidget {
   const ToolScreen({required this.tool, required this.bengali, super.key});
@@ -40,6 +41,7 @@ class ToolScreen extends StatelessWidget {
           'income' => FinanceScreen(bengali: bengali, expenses: false),
           'expenses' => FinanceScreen(bengali: bengali, expenses: true),
           'bmi' => BmiCalculatorScreen(bengali: bengali),
+          'fitness' => FitnessTrackerScreen(bengali: bengali),
           'document-scanner' => DocumentScannerScreen(bengali: bengali),
           'pdf-tools' => PdfToolsScreen(bengali: bengali),
           'passport-photo' => PassportPhotoScreen(bengali: bengali),
